@@ -1,11 +1,15 @@
+#include <algorithm>
 #include <GraphStd.hpp>
 #include <Utils.hpp>
 #include <BicliqueExtracted.hpp>
 #include <Cluster.hpp>
 #include <Trie.hpp>
 #include <AttrMgr.hpp>
+#include <Utils/TaskMgr.hpp>
 
 #include <cassert>
+#include <chrono>
+#include <cstdlib>
 #include <memory>
 #include <cmath>
 #include <sstream>
@@ -103,7 +107,11 @@ void GraphStd::compress()
     std::cout << "Compute Clusters and Extract Bicliques" << std::endl;
     TIMERSTART(compute_clusters_and_bicliques);
     sortBySignatures(signatures.get(), 0);
-    computeClusters(signatures.get(), 0);
+    if (AttrMgr::get().threads() > 1) {
+      computeClustersParallel(signatures.get());
+    } else {
+      computeClusters(signatures.get(), 0);
+    }
     TIMERSTOP(compute_clusters_and_bicliques);
 
     signatures.release();
@@ -306,6 +314,90 @@ void GraphStd::computeClusters(Signatures* group, uint16_t column)
   }
 }
 
+void GraphStd::collectClusters(Signatures* group, uint16_t column, std::vector<ClusterJob>& jobs)
+{
+  // Mirrors computeClusters: same sort, same groups, same visit order.
+  sortBySignatures(group, column);
+  std::unique_ptr<Group> candidates = makeGroups(group, column);
+
+  if (column == 0) {
+    std::cout << "num candidates: " << candidates->size() << std::endl;
+  }
+
+  std::vector<NodePtr> discarted;
+
+  for (auto& cluster : *candidates) {
+    uInt clusterSize = cluster->size();
+
+    if (clusterSize >= _minClusterSize and column < _numSignatures - 1) {
+      collectClusters(cluster.get(), column + 1, jobs);
+    } else if (clusterSize > 1) {
+      jobs.emplace_back();
+      jobs.back().sig = std::move(cluster);
+    } else if (clusterSize == 1) {
+      discarted.push_back( cluster->front()->ptrNode );
+    }
+  }
+
+  if (discarted.size() > 1) {
+    jobs.emplace_back();
+    jobs.back().nodes = std::move(discarted);
+  }
+}
+
+void GraphStd::computeClustersParallel(Signatures* group)
+{
+  std::vector<ClusterJob> jobs;
+  TIMERSTART(par_collect);
+  collectClusters(group, 0, jobs);
+  TIMERSTOP(par_collect);
+
+  // Largest clusters first (longest-processing-time order) so a big cluster does not
+  // start last. Only the processing order changes; results stay indexed by job.
+  std::vector<size_t> order(jobs.size());
+  std::vector<size_t> weight(jobs.size());
+  for (size_t i = 0; i < jobs.size(); ++i) {
+    order[i] = i;
+    size_t w = 0;
+    if (jobs[i].sig) {
+      for (auto& sn : *jobs[i].sig) w += sn->ptrNode->edgesSize();
+    } else {
+      for (auto& n : jobs[i].nodes) w += n->edgesSize();
+    }
+    weight[i] = w;
+  }
+  std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return weight[a] > weight[b]; });
+
+  TIMERSTART(par_tries);
+  bq::TaskMgr taskMgr(AttrMgr::get().threads());
+  for (size_t k = 0; k < order.size(); ++k) {
+    ClusterJob* job = &jobs[order[k]];
+    taskMgr.submit([job] {
+      if (job->sig) {
+        Cluster c(job->sig.get());
+        c.computeTrie();
+        job->bicliques = std::move(c.getBicliques());
+      } else {
+        Cluster c(&job->nodes);
+        c.computeTrie();
+        job->bicliques = std::move(c.getBicliques());
+      }
+    });
+  }
+  taskMgr.run();
+  TIMERSTOP(par_tries);
+
+  // Serial, in the original extraction order: counters, deleteExtracted and output.
+  TIMERSTART(par_write);
+  for (auto& job : jobs) {
+    _clusterSize++;
+    if (not job.bicliques.empty()) {
+      writeBicliques(job.bicliques);
+    }
+  }
+  TIMERSTOP(par_write);
+}
+
 void GraphStd::extractBicliques(Signatures* cluster)
 {
   Cluster c(cluster);
@@ -337,6 +429,27 @@ std::unique_ptr<Signatures> GraphStd::computeShingles()
 
   auto shingle = std::make_unique<Shingle>(AttrMgr::get().numSignatures(), AttrMgr::get().minAdyNodes(), AttrMgr::get().shingleSize());
   auto group = std::make_unique<Signatures>();
+  if (AttrMgr::get().threads() > 1) {
+    // Same signatures, same order as the serial loop below.
+    std::vector<SignNode> tmp(_matrix.size());
+    bq::TaskMgr taskMgr(AttrMgr::get().threads());
+    Shingle* sh = shingle.get();
+    taskMgr.submitRanges(_matrix.size(), [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) {
+        if (_matrix[i]->edgesSize() < 0) {
+          continue;
+        }
+        tmp[i] = sh->computeShingle(_matrix[i]);
+      }
+    });
+    taskMgr.run();
+    for (auto& sn : tmp) {
+      if (sn != nullptr) {
+        group->emplace_back(sn.release());
+      }
+    }
+    return group;
+  }
   for (auto i = begin(); i != end(); ++i) {
     if ((*i)->edgesSize() < 0) {
       continue;
@@ -505,8 +618,61 @@ void GraphStd::restoreNodes()
     _maxDegree = 0;
   }
 
+  const bool parallelRestore = AttrMgr::get().threads() > 1;
+  if (parallelRestore) {
+    // restore() and the degree statistics per range of nodes, then the partial results are
+    // added in range order: the same counts, sums, minimum, maximum and histogram.
+    struct Partial {
+      uint64_t numNodes = 0, numEdges = 0, minDegree = UINT64_MAX, maxDegree = 0;
+      std::unordered_map<uInt, uInt> distribution;
+    };
+    const bool optimize = _optimize;
+    const size_t n = _matrix.size();
+    const size_t parts = std::max<size_t>(1, std::min<size_t>(static_cast<size_t>(AttrMgr::get().threads()) * 4, n));
+    const size_t chunk = (n + parts - 1) / parts;
+    std::vector<Partial> partial((n + chunk - 1) / std::max<size_t>(chunk, 1));
+    bq::TaskMgr taskMgr(AttrMgr::get().threads());
+    for (size_t p = 0; p < partial.size(); ++p) {
+      const size_t b = p * chunk, e = std::min(n, b + chunk);
+      Partial* out = &partial[p];
+      taskMgr.submit([this, out, b, e, optimize] {
+        for (size_t i = b; i < e; ++i) {
+          _matrix[i]->restore();
+          const size_t degree = _matrix[i]->edgesSize();
+          if (degree == 0) {
+            continue;
+          }
+          if (optimize) {
+            out->distribution[degree]++;
+            out->minDegree = std::min<uint64_t>(out->minDegree, degree);
+            out->maxDegree = std::max<uint64_t>(out->maxDegree, degree);
+          }
+          out->numNodes++;
+          out->numEdges += degree;
+        }
+      });
+    }
+    taskMgr.run();
+    for (auto& part : partial) {
+      if (optimize) {
+        for (auto& kv : part.distribution) {
+          _distribution[kv.first] += kv.second;
+        }
+        if (_minDegree > part.minDegree) _minDegree = part.minDegree;
+        if (_maxDegree < part.maxDegree) _maxDegree = part.maxDegree;
+      }
+      _numNodes += part.numNodes;
+      _numEdges += part.numEdges;
+    }
+    if (_optimize) {
+      _avgDegree += (double)_numEdges / (double)_numNodes;
+    }
+    return;
+  }
 	for (size_t i = 0; i < _matrix.size(); i++) {
-		_matrix.at(i)->restore();
+    if (not parallelRestore) {
+		  _matrix.at(i)->restore();
+    }
     size_t degree = _matrix.at(i)->edgesSize();
     if (degree == 0) {
       continue;

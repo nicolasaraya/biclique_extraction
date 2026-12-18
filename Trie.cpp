@@ -2,6 +2,14 @@
 #include <GraphStd.hpp>
 
 // PUBLIC METHODS
+#include <algorithm>
+#include <AttrMgr.hpp>
+#include <Utils/TaskMgr.hpp>
+
+namespace {
+  constexpr size_t kChildIndexMin = 16;
+}
+
 Trie::Trie() {}
 
 Trie::~Trie()
@@ -11,8 +19,77 @@ Trie::~Trie()
   }
 }
 
+bool Trie::createGrouped(const std::vector<NodePtr>& order)
+{
+  const int threads = AttrMgr::get().threads();
+  if (threads <= 1 or order.size() < 1000) {
+    return false;
+  }
+  std::unordered_map<uInt, size_t> groupOf;
+  groupOf.reserve(order.size());
+  std::vector<std::vector<NodePtr>> groups;
+  std::vector<size_t> weight;
+  for (const NodePtr& node : order) {
+    auto res = groupOf.emplace(node->getFrontAdjacent(), groups.size());
+    if (res.second) {
+      groups.emplace_back();
+      weight.push_back(0);
+    }
+    groups[res.first->second].push_back(node);
+    weight[res.first->second] += node->edgesSize() + 1;
+  }
+  forest.reserve(groups.size());
+  candidates.reserve(groups.size());
+  for (size_t g = 0; g < groups.size(); ++g) {  // as insertNewTree, without the insertion
+    const NodePtr& first = groups[g].front();
+    auto root = new TrieNode();
+    forest.push_back(root);
+    candidates.push_back(root);
+    root->vertex = first->getFrontAdjacent();
+    root->parent = nullptr;
+    root->depth = 1;
+    if (first->isWeighted()) {
+      root->weight = first->getFrontWeighted()->second;
+    }
+    root->treeIndex = forest.size() - 1;
+    forestIndex.emplace(root->vertex, root);
+  }
+  // Contiguous ranges of trees with about the same number of edges.
+  size_t total = 0;
+  for (size_t w : weight) total += w;
+  const size_t parts = static_cast<size_t>(threads) * 8;
+  const size_t target = std::max<size_t>(1, total / parts);
+  bq::TaskMgr mgr(threads);
+  size_t b = 0, acc = 0;
+  for (size_t g = 0; g < groups.size(); ++g) {
+    acc += weight[g];
+    if (acc >= target or g + 1 == groups.size()) {
+      const size_t e = g + 1;
+      mgr.submit([this, &groups, b, e] {
+        for (size_t k = b; k < e; ++k) {
+          for (const NodePtr& node : groups[k]) {
+            insertInTree(forest[k], node);
+          }
+        }
+      });
+      b = e;
+      acc = 0;
+    }
+  }
+  mgr.run();
+  return true;
+}
+
 void Trie::create(Signatures* nodes)
 {
+  if (nodes->size() >= 1000 and AttrMgr::get().threads() > 1) {
+    std::vector<NodePtr> order;
+    order.reserve(nodes->size());
+    for (auto& sn : *nodes) order.push_back(sn->ptrNode);
+    if (createGrouped(order)) {
+      return;
+    }
+  }
   //cout << "size: " << nodes->size() << endl;
   for (auto& i : *nodes) {
     auto& node = i;
@@ -28,6 +105,9 @@ void Trie::create(Signatures* nodes)
 
 void Trie::create(std::vector<NodePtr>* nodes)
 {
+  if (createGrouped(*nodes)) {
+    return;
+  }
   //cout << "size: " << nodes->size() << endl;
   for (auto& i : *nodes) {
     auto root = find_in_Forest(i->getFrontAdjacent());
@@ -87,6 +167,10 @@ TrieNode* Trie::find(uInt &vertex, TrieNode* ptr)
   if (ptr->vertex == vertex) {
     return ptr;
   }
+  if (ptr->childIndex) {
+    auto it = ptr->childIndex->find(vertex);
+    return it == ptr->childIndex->end() ? nullptr : it->second;
+  }
   for (size_t i = 0; i < ptr->childrens.size(); i++) {
     if (ptr->childrens.at(i)->vertex == vertex) {
       return ptr->childrens.at(i);
@@ -116,6 +200,7 @@ void Trie::clear(TrieNode* node)
       clear(node->childrens.at(i));
     }
   }
+  delete node->childIndex;
   delete node;
 }
 
@@ -167,12 +252,8 @@ void Trie::printTree(TrieNode* node)
 
 TrieNode* Trie::find_in_Forest(uInt id)
 {
-  for(int i = 0; i < forest.size(); i++){
-    if(forest[i]->vertex == id){
-      return forest[i];
-    }
-  }
-  return nullptr;
+  auto it = forestIndex.find(id);
+  return it == forestIndex.end() ? nullptr : it->second;
 }
 
 void Trie::insertInTree(TrieNode* root, NodePtr node)
@@ -230,6 +311,15 @@ void Trie::insertInTree(TrieNode* root, NodePtr node)
         t_node->parent = ptr;
         t_node->treeIndex = root->treeIndex;
         ptr->childrens.push_back(t_node);
+        if (ptr->childIndex) {
+          ptr->childIndex->emplace(t_node->vertex, t_node);
+        } else if (ptr->childrens.size() >= kChildIndexMin) {
+          ptr->childIndex = new std::unordered_map<uInt, TrieNode*>();
+          ptr->childIndex->reserve(ptr->childrens.size() * 2);
+          for (TrieNode* c : ptr->childrens) {
+            ptr->childIndex->emplace(c->vertex, c);  // first child of a vertex wins, as in the scan
+          }
+        }
       }
       
       //check SxC;
@@ -267,5 +357,6 @@ void Trie::insertNewTree(NodePtr node)
     root->weight = node->getFrontWeighted()->second;
   }
   root->treeIndex = forest.size()-1;
+  forestIndex.emplace(root->vertex, root);
   insertInTree(root, node);
 }

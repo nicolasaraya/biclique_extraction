@@ -16,6 +16,9 @@ struct TrieNode
   uInt weight = -1;
   std::vector<NodePtr> indices;
   std::vector<TrieNode*> childrens;
+  // Unweighted: vertex -> child, built once a node has many children. A child is only created
+  // when no child with that vertex exists, so the index finds the same child as the scan.
+  std::unordered_map<uInt, TrieNode*>* childIndex = nullptr;
   uint32_t depth;
 };
 
@@ -37,6 +40,11 @@ class Trie
     TrieNode* find_in_Forest(uInt);
     void insertInTree(TrieNode*, NodePtr);
     void insertNewTree(NodePtr);
+    // --threads > 1 and a big cluster: group the nodes by root (first adjacent), create the
+    // roots in order of first appearance (same forest order and treeIndex as the serial loop)
+    // and insert each group in its own tree in parallel. Trees never share TrieNodes and each
+    // tree only writes its own candidates[treeIndex], so the result is the serial one.
+    bool createGrouped(const std::vector<NodePtr>& order);
     void printTrie();
     void printTree(TrieNode *);
 
@@ -44,6 +52,9 @@ class Trie
     std::vector<TrieNode*> forest;
     std::vector<TrieNode*> candidates; 
     std::unordered_map<uInt, uInt> history; 
+    // Root of each vertex. insertNewTree only creates a tree when find_in_Forest finds none,
+    // so there is at most one root per vertex and the index returns the same root.
+    std::unordered_map<uInt, TrieNode*> forestIndex;
     std::vector<BicliquePtr> potential_bicliques;
 };
 

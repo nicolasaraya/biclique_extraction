@@ -1,3 +1,4 @@
+#include <atomic>
 #include <Graph/GraphStd.hpp>
 
 #include <Cluster.hpp>
@@ -8,6 +9,8 @@
 #include <memory>
 #include <vector>
 #include <unordered_map>
+#include <AttrMgr.hpp>
+#include <Utils/TaskMgr.hpp>
 
 
 
@@ -80,12 +83,16 @@ void Cluster::computeFrecuency()
       }
     }
   } else {
+    // Same counts as updateFrecuency, with a single hash lookup per edge.
+    size_t edges = 0;
+    for (auto& node : *nodes) edges += node->edgesSize();
+    mapFrecuency.reserve(edges);
     for (auto& node : *nodes) {
-      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); ++j) {   
-        updateFrecuency(*j);
+      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); ++j) {
+        ++mapFrecuency[*j];
       }
     }
-  }   
+  }
 }
 
 void Cluster::computeFrecuencyFromSignatures()
@@ -99,28 +106,121 @@ void Cluster::computeFrecuencyFromSignatures()
       }
     }
   } else {
+    size_t edges = 0;
+    for (auto& signNode : *signatures) edges += signNode->ptrNode->edgesSize();
+    mapFrecuency.reserve(edges);
     for (auto& signNode : *signatures) {
       auto& node = signNode->ptrNode;
-      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); j++) {   
-        updateFrecuency(*j);
+      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); j++) {
+        ++mapFrecuency[*j];
       }
     }
-  }   
+  }
+}
+
+namespace {
+  // Clusters with at least this many nodes are processed with --threads tasks inside.
+  constexpr size_t kInnerParMinNodes = 1000;
+
+  // Sorts every node of the cluster by frequency and moves its rare adjacents to the cache.
+  // Each node only touches itself and reads the frequency map, so the nodes are independent.
+  // Big cluster with --threads > 1: count frequencies in parallel into a dense array indexed by
+  // vertex id (relaxed atomic increments; counts are the same as the map), then sort every node
+  // with it. Returns false (nothing done) when the cluster is small or the ids are too sparse.
+  template <typename GetNode>
+  bool denseFrequencyAndSort(size_t n, GetNode getNode, uint16_t minFreq)
+  {
+    const int threads = AttrMgr::get().threads();
+    if (threads <= 1 or n < kInnerParMinNodes) {
+      return false;
+    }
+    uInt maxId = 0;
+    size_t edges = 0;
+    for (size_t i = 0; i < n; ++i) {
+      NodePtr& node = getNode(i);
+      edges += node->edgesSize();
+      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); ++j) {
+        maxId = std::max(maxId, *j);
+      }
+    }
+    if (static_cast<uint64_t>(maxId) + 1 > 16 * static_cast<uint64_t>(edges) + 1024) {
+      return false;  // too sparse: the dense array would cost more than the map
+    }
+    std::unique_ptr<std::atomic<uint32_t>[]> dense(new std::atomic<uint32_t>[static_cast<size_t>(maxId) + 1]());
+    std::atomic<uint32_t>* f = dense.get();
+    const size_t parts = static_cast<size_t>(threads) * 8;
+    const size_t chunk = (n + parts - 1) / parts;
+    {
+      bq::TaskMgr mgr(threads);
+      for (size_t b = 0; b < n; b += chunk) {
+        const size_t e = std::min(n, b + chunk);
+        mgr.submit([&getNode, f, b, e] {
+          for (size_t i = b; i < e; ++i) {
+            NodePtr& node = getNode(i);
+            for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); ++j) {
+              f[*j].fetch_add(1, std::memory_order_relaxed);
+            }
+          }
+        });
+      }
+      mgr.run();
+    }
+    {
+      bq::TaskMgr mgr(threads);
+      for (size_t b = 0; b < n; b += chunk) {
+        const size_t e = std::min(n, b + chunk);
+        mgr.submit([&getNode, f, b, e, minFreq] {
+          for (size_t i = b; i < e; ++i) {
+            getNode(i)->sortByFrecuencyAndCache(static_cast<const std::atomic<uint32_t>*>(f), minFreq);
+          }
+        });
+      }
+      mgr.run();
+    }
+    return true;
+  }
+
+  template <typename GetNode>
+  void sortNodes(size_t n, GetNode getNode, std::unordered_map<uInt, uint32_t>* map, uint16_t minFreq)
+  {
+    auto body = [&](size_t b, size_t e) {
+      for (size_t i = b; i < e; ++i) {
+        getNode(i)->sortByFrecuencyAndCache(map, minFreq);
+      }
+    };
+    const int threads = AttrMgr::get().threads();
+    if (threads > 1 and n >= kInnerParMinNodes) {
+      bq::TaskMgr mgr(threads);
+      // More ranges than threads: node degrees are uneven.
+      const size_t parts = static_cast<size_t>(threads) * 8;
+      const size_t chunk = (n + parts - 1) / parts;
+      for (size_t b = 0; b < n; b += chunk) {
+        const size_t e = std::min(n, b + chunk);
+        mgr.submit([&body, b, e] { body(b, e); });
+      }
+      mgr.run();
+    } else {
+      body(0, n);
+    }
+  }
 }
 
 void Cluster::computeHistogramFromSignatures()
 {
+  if (not weighted and denseFrequencyAndSort(signatures->size(), [this](size_t i) -> NodePtr& { return (*signatures)[i]->ptrNode; }, minFreq)) {
+    std::sort(signatures->begin(), signatures->end(), std::bind(&Cluster::sortSizeCompSign, this, std::placeholders::_1, std::placeholders::_2));
+    return;
+  }
   computeFrecuencyFromSignatures();
 
-  for (auto& signNode : *signatures) {
-    auto& node = signNode->ptrNode;
-    if (weighted) {
+  if (weighted) {
+    for (auto& signNode : *signatures) {
+      auto& node = signNode->ptrNode;
       node->sortByFrecuency(&mapFrecuencyWeighted);
       node->moveToCache(&mapFrecuencyWeighted, minFreq);
-    } else {
-      node->sortByFrecuency(&mapFrecuency);
-      node->moveToCache(&mapFrecuency, minFreq);
     }
+  } else {
+    sortNodes(signatures->size(), [this](size_t i) -> NodePtr& { return (*signatures)[i]->ptrNode; }, &mapFrecuency, minFreq);
   }
 
   std::sort(signatures->begin(), signatures->end(), std::bind(&Cluster::sortSizeCompSign, this, std::placeholders::_1, std::placeholders::_2));
@@ -129,16 +229,19 @@ void Cluster::computeHistogramFromSignatures()
 
 void Cluster::computeHistogram()
 {
+  if (not weighted and denseFrequencyAndSort(nodes->size(), [this](size_t i) -> NodePtr& { return (*nodes)[i]; }, minFreq)) {
+    std::sort(nodes->begin(), nodes->end(), std::bind(&Cluster::sortSizeComp, this, std::placeholders::_1, std::placeholders::_2));
+    return;
+  }
   computeFrecuency();
 
-  for (auto& node : *nodes) {
-    if (weighted) {
+  if (weighted) {
+    for (auto& node : *nodes) {
       node->sortByFrecuency(&mapFrecuencyWeighted);
       node->moveToCache(&mapFrecuencyWeighted, minFreq);
-    } else {
-      node->sortByFrecuency(&mapFrecuency);
-      node->moveToCache(&mapFrecuency, minFreq);
     }
+  } else {
+    sortNodes(nodes->size(), [this](size_t i) -> NodePtr& { return (*nodes)[i]; }, &mapFrecuency, minFreq);
   }
 
   std::sort(nodes->begin(), nodes->end(), std::bind(&Cluster::sortSizeComp, this, std::placeholders::_1, std::placeholders::_2));

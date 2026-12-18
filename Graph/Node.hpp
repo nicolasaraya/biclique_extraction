@@ -1,6 +1,7 @@
 #ifndef NODE_HPP
 #define NODE_HPP
 
+#include <atomic>
 #include <unistd.h>
 #include <functional>
 #include <vector>
@@ -95,6 +96,11 @@ class Node
 		bool removeAdjacent(uInt);
 		void moveToCache(std::unordered_map<uInt, uint32_t> *, uint16_t);
 		void moveToCache(std::unordered_map<std::string, uint32_t> *, uint16_t);
+		// Unweighted: same result as sortByFrecuency(map) followed by moveToCache(map, minFreq),
+		// with one map lookup per adjacent instead of two per comparison.
+		void sortByFrecuencyAndCache(const std::unordered_map<uInt, uint32_t> *, uint16_t);
+		// Same, with the frequencies in a dense array indexed by vertex id.
+		void sortByFrecuencyAndCache(const std::atomic<uint32_t> *, uint16_t);
 		AdjacentsIt adjacentsBegin();
 		AdjacentsIt adjacentsEnd();
 		WeightedIt wAdjacentsBegin();

@@ -42,6 +42,9 @@ class AttrMgr
     // Default -1 keeps the original behavior (srand(time(NULL)) on every Shingle construction).
     bool hasSeed() const { return std::atoll(arguments.at(_seed).c_str()) >= 0; }
     unsigned seed() const { return static_cast<unsigned>(std::atoll(arguments.at(_seed).c_str())); }
+    // --threads N: N > 1 computes shingles, cluster tries (also inside big clusters) and node
+    // restore with N threads (bq::TaskMgr). The output does not depend on N; default 1 is serial.
+    int threads() const { return std::atoi(arguments.at(_threads).c_str()); }
 
     //
     void set_file(const std::string& f) { arguments[_file] = optimize() ? f : arguments[_file]; }
@@ -82,6 +85,7 @@ class AttrMgr
     std::string _lowerBound = "lowerBound";
     std::string _upperBound = "upperBound";
     std::string _seed = "seed";
+    std::string _threads = "threads";
 
     std::unordered_map<std::string, std::string> arguments {
         {_file, ""}, 
@@ -105,7 +109,8 @@ class AttrMgr
         {_useDelta, "0"},   //boolean
         {_saveTxt, "0"},   //boolean
         {_saveBin, "1"},   //boolean
-        {_seed, "-1"}     //-1: time-based seed (original behavior)
+        {_seed, "-1"},     //-1: time-based seed (original behavior)
+        {_threads, "1"}    //1: original serial code path
     };
 };
 

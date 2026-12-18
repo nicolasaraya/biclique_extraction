@@ -54,6 +54,16 @@ class GraphStd
     void compress();
     std::unique_ptr<Group> makeGroups(Signatures* group, int column);
     void computeClusters(Signatures* group, uint16_t column);
+    // Parallel variant (--threads > 1). Leaf clusters are collected in the same order
+    // computeClusters would extract them, their tries are built in parallel (each cluster
+    // only touches its own nodes), and the bicliques are written serially in that order.
+    struct ClusterJob {
+      std::unique_ptr<Signatures> sig;   // leaf cluster from the signature recursion
+      std::vector<NodePtr> nodes;        // or the discarded singletons of one level
+      std::vector<BicliquePtr> bicliques;
+    };
+    void collectClusters(Signatures* group, uint16_t column, std::vector<ClusterJob>& jobs);
+    void computeClustersParallel(Signatures* group);
     void extractBicliques(Signatures* cluster);
     void extractBicliques(std::vector<NodePtr>* cluster);
     void getBicliques(Cluster& cluster);

@@ -41,6 +41,7 @@ Flags:
 * `--saveTxt`: set 1 to save the result in txt, off by default
 * `--optimize`: set 1 to run with optimized params, off by default
 * `--seed`: seed for the MinHash functions (`N >= 0`); with the same seed and input the output files are identical. Default `-1` seeds from the clock, as before
+* `--threads`: number of threads, default `1`; the output does not depend on it
 
 
 Execution example 
@@ -48,22 +49,47 @@ Execution example
 bash run.sh
 ```
 
-## Branch `fixed-seed`
+## Branch `parallel-extract`
 
-The extraction was not reproducible: `Shingle` calls `srand(time(NULL))` every time the
-signatures are computed (once per iteration), so two runs on the same input give different
-bicliques. This branch adds `--seed N`:
+Multi-threaded extraction with `--threads N`. The output files are identical for every `N`
+(and identical to branch `fixed-seed`, i.e. `main` plus `--seed`, with the same seed). It also contains `--seed` (branch `fixed-seed`)
+and the single-thread speedups of branch `main-opt`, which the serial path uses too.
 
-* `N >= 0`: `srand(N)` is called once at start-up and `Shingle` no longer reseeds, so the same
-  seed and input give byte-identical `_compressed.bin` and `_bicliques.bin`.
-* `N = -1` (default): unchanged behavior.
+Threads come from a small task manager in standard C++ (`Utils/TaskMgr.hpp`: `submit` routines,
+then `run` blocks until all are done; no OpenMP).
 
-Note: with the clock seed, iterations that start within the same second reuse the same hash
-functions; with `--seed`, every iteration draws new ones. A seeded run therefore does not
-reproduce any particular unseeded run.
+What runs in parallel when `N > 1`:
 
-Checked on `cnr-2000-hc`: three runs with `--seed 42` give the same md5 for both output files;
-`--seed 7` and unseeded runs give different files.
+* **Shingles**: nodes are split in ranges; each signature only reads its own node.
+* **Cluster tries**: the recursion over signature columns is replayed first and the leaf clusters
+  are collected in the order the serial code would extract them. Their tries are then built in
+  parallel, largest cluster first. Each cluster only touches its own nodes. Finally the bicliques
+  are written serially in the original order (counters, removal of extracted edges, output), so
+  the files do not depend on the thread schedule.
+* **Inside big clusters** (1000 nodes or more): neighbour frequencies are counted in parallel into
+  a dense array indexed by vertex id (unless ids are too sparse), every node is sorted in
+  parallel, and the trie is built per root in parallel: nodes are grouped by their first
+  neighbour, roots are created in order of first appearance (same forest order as the serial
+  code) and each tree is filled by one task.
+* **Node restore** and the degree statistics of each iteration, per range of nodes, added up in
+  range order.
+
+Measured on `cnr-2000-hc` (Intel Xeon Gold 5118, `--seed 42`, output files with the same md5
+for every thread count):
+
+| Build | Threads | Extraction loop |
+|---|---|---|
+| `fixed-seed` (`main` + `--seed`) | 1 | 3.07-3.38 s |
+| `parallel-extract` | 1 | 1.66-1.79 s |
+| `parallel-extract` | 4 | 0.87-0.88 s |
+| `parallel-extract` | 8 | 0.72-0.77 s |
+
+Reading the input and writing the outputs are not included and are still serial (about 0.8 s
+more on this graph with a text input). With 8 threads the remaining time is mostly the largest
+cluster of each iteration, the serial collection of clusters and the serial writing of bicliques.
+
+The new timers `par_collect`, `par_tries` and `par_write` report those three phases when
+`N > 1`.
 
 ## References
 

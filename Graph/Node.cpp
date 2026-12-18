@@ -383,6 +383,46 @@ bool Node::removeAdjacent(uInt id_adj)
 	
 }
 
+namespace {
+	// sortFrecuencyComp is a total order (frequency descending, then id ascending), so the
+	// sorted sequence is unique and sorting (frequency, id) pairs gives the same vector.
+	// Then moveToCache: pops from the back while frequency <= minFreq, never the first element.
+	template <typename FreqOf>
+	void sortByFrequencyThenCache(std::vector<uInt>& adjacent, std::vector<uInt>& cache, FreqOf freqOf, uint16_t minFreq)
+	{
+		const size_t d = adjacent.size();
+		std::vector<std::pair<uint32_t, uInt>> keyed;
+		keyed.reserve(d);
+		for (const uInt& id : adjacent) {
+			keyed.emplace_back(freqOf(id), id);
+		}
+		std::sort(keyed.begin(), keyed.end(), [](const std::pair<uint32_t, uInt>& a, const std::pair<uint32_t, uInt>& b) {
+			return a.first > b.first or (a.first == b.first and a.second < b.second);
+		});
+		for (size_t i = 0; i < d; ++i) {
+			adjacent[i] = keyed[i].second;
+		}
+		size_t n = d;
+		while (n > 1 and keyed[n - 1].first <= minFreq) {
+			cache.push_back(keyed[n - 1].second);
+			--n;
+		}
+		adjacent.resize(n);
+	}
+}
+
+void Node::sortByFrecuencyAndCache(const std::unordered_map<uInt, uint32_t> *mapFrecuency, uint16_t minFreq)
+{
+	sortByFrequencyThenCache(adjacentNodes, cacheNodes, [mapFrecuency](uInt id) { return mapFrecuency->at(id); }, minFreq);
+	sorted = false;
+}
+
+void Node::sortByFrecuencyAndCache(const std::atomic<uint32_t> *dense, uint16_t minFreq)
+{
+	sortByFrequencyThenCache(adjacentNodes, cacheNodes, [dense](uInt id) { return dense[id].load(std::memory_order_relaxed); }, minFreq);
+	sorted = false;
+}
+
 void Node::moveToCache(std::unordered_map<uInt, uint32_t> *mapFrecuency, uint16_t minFreq)
 {
 	for (auto it = (adjacentNodes.end() - 1); it != adjacentNodes.begin(); it--) { // eliminar freq 1

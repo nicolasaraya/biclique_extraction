@@ -50,6 +50,7 @@ void AttrMgr::show()
   std::cout << "--" << _lowerBound << ": " << lowerBound() << std::endl;
   std::cout << "--" << _upperBound << ": " << upperBound() << std::endl;
   std::cout << "--" << _seed << ": " << (hasSeed() ? std::to_string(seed()) : std::string("time")) << std::endl;
+  std::cout << "--" << _threads << ": " << threads() << std::endl;
 
   std::cout << "Using: " << sizeof(Int) * 8 << " bits" << std::endl;
   #if defined(parallel)
@@ -82,6 +83,7 @@ void AttrMgr::showDescription()
   std::cout << "--" << _lowerBound << ": Lower percentile bound used when computing percentiles"  << std::endl;
   std::cout << "--" << _upperBound << ": Upper percentile bound used when computing percentiles"  << std::endl;
   std::cout << "--" << _seed << ": Seed (>= 0) for reproducible MinHash; -1 (default) seeds from time"  << std::endl;
+  std::cout << "--" << _threads << ": Number of threads (default 1); the output does not depend on it"  << std::endl;
 
   std::cout << "Using: " << sizeof(Int) * 8 << " bits" << std::endl;
   #if defined(parallel)
