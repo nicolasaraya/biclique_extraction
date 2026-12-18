@@ -23,6 +23,9 @@ int main(int argc, char const *argv[])
   signal(SIGINT, utils::SigHnd::signal_handler);
   AttrMgr::get().parseArguments(argc, argv);
   AttrMgr::get().show();
+  if (AttrMgr::get().hasSeed()) {
+    srand(AttrMgr::get().seed());
+  }
 
   if (AttrMgr::get().weighted()) {
     Weighted::Graph g(AttrMgr::get().file());
