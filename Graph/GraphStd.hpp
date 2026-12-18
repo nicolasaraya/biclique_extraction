@@ -54,6 +54,8 @@ class GraphStd
     void compress();
     std::unique_ptr<Group> makeGroups(Signatures* group, int column);
     void computeClusters(Signatures* group, uint16_t column);
+    // --extractDuplicates: groups of nodes with identical adjacency lists become bicliques.
+    void extractDuplicates();
     void extractBicliques(Signatures* cluster);
     void extractBicliques(std::vector<NodePtr>* cluster);
     void getBicliques(Cluster& cluster);
