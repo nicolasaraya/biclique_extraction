@@ -1,5 +1,6 @@
 #include <Shingle.hpp>
 #include <DebugSystem.hpp>
+#include <AttrMgr.hpp>
 
 #include <memory>
 #include <vector>
@@ -10,7 +11,9 @@ Shingle::Shingle(uint16_t num_signatures, uint32_t minAN, uint32_t shingle_size)
           minAdyNodes(minAN),
           shingle_size(shingle_size)
 {
-  srand(time(NULL));
+  if (not AttrMgr::get().hasSeed()) {
+    srand(time(NULL));
+  }
   for (size_t i = 0; i < num_signatures; ++i) {
     A.push_back(rand() % prime + 1);
     B.push_back(rand() % prime + 1);

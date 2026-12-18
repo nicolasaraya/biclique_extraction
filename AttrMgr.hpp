@@ -38,6 +38,10 @@ class AttrMgr
     bool useDelta() const { return std::stoi(arguments.at(_useDelta)); }
     bool saveTxt() const { return std::stoi(arguments.at(_saveTxt)); }
     bool saveBin() const { return std::stoi(arguments.at(_saveBin)); }
+    // --seed N (N >= 0): seed the MinHash generator once per run, so the output is reproducible.
+    // Default -1 keeps the original behavior (srand(time(NULL)) on every Shingle construction).
+    bool hasSeed() const { return std::atoll(arguments.at(_seed).c_str()) >= 0; }
+    unsigned seed() const { return static_cast<unsigned>(std::atoll(arguments.at(_seed).c_str())); }
 
     //
     void set_file(const std::string& f) { arguments[_file] = optimize() ? f : arguments[_file]; }
@@ -77,6 +81,7 @@ class AttrMgr
     //new
     std::string _lowerBound = "lowerBound";
     std::string _upperBound = "upperBound";
+    std::string _seed = "seed";
 
     std::unordered_map<std::string, std::string> arguments {
         {_file, ""}, 
@@ -99,7 +104,8 @@ class AttrMgr
         {_upperBound, "100"},
         {_useDelta, "0"},   //boolean
         {_saveTxt, "0"},   //boolean
-        {_saveBin, "1"}   //boolean
+        {_saveBin, "1"},   //boolean
+        {_seed, "-1"}     //-1: time-based seed (original behavior)
     };
 };
 

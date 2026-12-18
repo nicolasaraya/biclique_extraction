@@ -40,12 +40,30 @@ Flags:
 * `--saveBin`: set 1 to save the result in binary, on by default
 * `--saveTxt`: set 1 to save the result in txt, off by default
 * `--optimize`: set 1 to run with optimized params, off by default
+* `--seed`: seed for the MinHash functions (`N >= 0`); with the same seed and input the output files are identical. Default `-1` seeds from the clock, as before
 
 
 Execution example 
 ```bash
 bash run.sh
 ```
+
+## Branch `fixed-seed`
+
+The extraction was not reproducible: `Shingle` calls `srand(time(NULL))` every time the
+signatures are computed (once per iteration), so two runs on the same input give different
+bicliques. This branch adds `--seed N`:
+
+* `N >= 0`: `srand(N)` is called once at start-up and `Shingle` no longer reseeds, so the same
+  seed and input give byte-identical `_compressed.bin` and `_bicliques.bin`.
+* `N = -1` (default): unchanged behavior.
+
+Note: with the clock seed, iterations that start within the same second reuse the same hash
+functions; with `--seed`, every iteration draws new ones. A seeded run therefore does not
+reproduce any particular unseeded run.
+
+Checked on `cnr-2000-hc`: three runs with `--seed 42` give the same md5 for both output files;
+`--seed 7` and unseeded runs give different files.
 
 ## References
 
