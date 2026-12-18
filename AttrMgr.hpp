@@ -18,9 +18,10 @@ class AttrMgr
     void parseArguments(int argc, char const *argv[]);
     // --profile balanced|communities|compression: fills the options the user did not pass.
     //   balanced (default): the adaptive parameters of main, nothing else changes.
-    //   communities: large bicliques fast (maxIterations 1, minS 10, minC 10, extractDuplicates 1).
-    //   compression: smallest output (adaptiveMode 1, maxIterations 20, stopGain 0.5,
-    //                extractDuplicates 1).
+    //   communities: large bicliques fast (lowerBound 95, decreaseFactor 0.5, decreaseRule always,
+    //                floorPercentile 60): few iterations over the high and middle degrees.
+    //   compression: smallest output (lowerBound 95, decreaseFactor 0.5, decreaseRule always): starts
+    //                with the largest bicliques and goes down to the floor percentile (10).
     void applyProfile();
     void show();
     void showDescription();
@@ -49,20 +50,15 @@ class AttrMgr
     bool hasSeed() const { return std::atoll(arguments.at(_seed).c_str()) >= 0; }
     unsigned seed() const { return static_cast<unsigned>(std::atoll(arguments.at(_seed).c_str())); }
     // Experimental adaptive-parameter variants (defaults keep the current behavior):
-    // --adaptiveMode 0: lower minAdyNodes only after an iteration with fewer bicliques than
-    //   0.8 x the average per iteration; 1: lower it after every iteration.
-    int adaptiveMode() const { return std::atoi(arguments.at(_adaptiveMode).c_str()); }
+    // --decreaseRule weak|always: when minAdyNodes is lowered. weak (default, the rule of main):
+    //   after an iteration with fewer bicliques than 0.8 x the average per iteration; always:
+    //   after every iteration.
+    std::string decreaseRule() const { return arguments.at(_decreaseRule); }
     // --decreaseFactor: factor applied to minAdyNodes when it is lowered (default 0.8).
     double decreaseFactor() const { return std::atof(arguments.at(_decreaseFactor).c_str()); }
-    // --stopGain G: stop after an iteration (not the first) that removed less than G % of the
-    //   original edges (default 0: off).
-    double stopGain() const { return std::atof(arguments.at(_stopGain).c_str()); }
-    // --extractDuplicates 1: before the first iteration, extract every group of nodes with the
-    // same adjacency list (degree >= 2, >= 2 nodes, S*C > S+C+2) as one biclique.
-    bool extractDuplicates() const { return std::stoi(arguments.at(_extractDuplicates)); }
-    // --minS / --minC: only write bicliques with |S| >= minS and |C| >= minC (default 0: all).
-    uint32_t minS() const { return static_cast<uint32_t>(std::atoi(arguments.at(_minS).c_str())); }
-    uint32_t minC() const { return static_cast<uint32_t>(std::atoi(arguments.at(_minC).c_str())); }
+    // --floorPercentile: minAdyNodes never goes below this degree percentile (default 10); the
+    // extraction ends when it is reached.
+    double floorPercentile() const { return std::atof(arguments.at(_floorPercentile).c_str()); }
     std::string profile() const { return arguments.at(_profile); }
 
 
@@ -105,12 +101,9 @@ class AttrMgr
     std::string _lowerBound = "lowerBound";
     std::string _upperBound = "upperBound";
     std::string _seed = "seed";
-    std::string _adaptiveMode = "adaptiveMode";
+    std::string _decreaseRule = "decreaseRule";
     std::string _decreaseFactor = "decreaseFactor";
-    std::string _stopGain = "stopGain";
-    std::string _extractDuplicates = "extractDuplicates";
-    std::string _minS = "minS";
-    std::string _minC = "minC";
+    std::string _floorPercentile = "floorPercentile";
     std::string _profile = "profile";
     std::unordered_set<std::string> _given;  // options passed on the command line
 
@@ -137,12 +130,9 @@ class AttrMgr
         {_saveTxt, "0"},   //boolean
         {_saveBin, "1"},   //boolean
         {_seed, "-1"},     //-1: time-based seed (original behavior)
-        {_adaptiveMode, "0"},
+        {_decreaseRule, "weak"},
         {_decreaseFactor, "0.8"},
-        {_stopGain, "0"},
-        {_extractDuplicates, "0"},  //boolean
-        {_minS, "0"},
-        {_minC, "0"},
+        {_floorPercentile, "10"},
         {_profile, "balanced"}
     };
 };

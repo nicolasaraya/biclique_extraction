@@ -32,9 +32,9 @@ void AttrMgr::applyProfile()
   std::unordered_map<std::string, std::string> values;
   const std::string p = profile();
   if (p == "communities") {
-    values = {{_maxIterations, "1"}, {_minS, "10"}, {_minC, "10"}, {_extractDuplicates, "1"}};
+    values = {{_lowerBound, "95"}, {_decreaseFactor, "0.5"}, {_decreaseRule, "always"}, {_floorPercentile, "60"}};
   } else if (p == "compression") {
-    values = {{_adaptiveMode, "1"}, {_maxIterations, "20"}, {_stopGain, "0.5"}, {_extractDuplicates, "1"}};
+    values = {{_lowerBound, "95"}, {_decreaseFactor, "0.5"}, {_decreaseRule, "always"}};
   } else if (p != "balanced") {
     std::cout << "Unknown profile: " << p << " (use balanced, communities or compression)" << std::endl;
     exit(EXIT_FAILURE);
@@ -43,6 +43,10 @@ void AttrMgr::applyProfile()
     if (not _given.count(kv.first)) {
       arguments[kv.first] = kv.second;
     }
+  }
+  if (decreaseRule() != "weak" and decreaseRule() != "always") {
+    std::cout << "Unknown decreaseRule: " << decreaseRule() << " (use weak or always)" << std::endl;
+    exit(EXIT_FAILURE);
   }
 }
 
@@ -72,12 +76,9 @@ void AttrMgr::show()
   std::cout << "--" << _lowerBound << ": " << lowerBound() << std::endl;
   std::cout << "--" << _upperBound << ": " << upperBound() << std::endl;
   std::cout << "--" << _seed << ": " << (hasSeed() ? std::to_string(seed()) : std::string("time")) << std::endl;
-  std::cout << "--" << _adaptiveMode << ": " << adaptiveMode() << std::endl;
+  std::cout << "--" << _decreaseRule << ": " << decreaseRule() << std::endl;
   std::cout << "--" << _decreaseFactor << ": " << decreaseFactor() << std::endl;
-  std::cout << "--" << _stopGain << ": " << stopGain() << std::endl;
-  std::cout << "--" << _extractDuplicates << ": " << (extractDuplicates() ? "true" : "false") << std::endl;
-  std::cout << "--" << _minS << ": " << minS() << std::endl;
-  std::cout << "--" << _minC << ": " << minC() << std::endl;
+  std::cout << "--" << _floorPercentile << ": " << floorPercentile() << std::endl;
   std::cout << "--" << _profile << ": " << profile() << std::endl;
 
 
@@ -112,12 +113,9 @@ void AttrMgr::showDescription()
   std::cout << "--" << _lowerBound << ": Lower percentile bound used when computing percentiles"  << std::endl;
   std::cout << "--" << _upperBound << ": Upper percentile bound used when computing percentiles"  << std::endl;
   std::cout << "--" << _seed << ": Seed (>= 0) for reproducible MinHash; -1 (default) seeds from time"  << std::endl;
-  std::cout << "--" << _adaptiveMode << ": 0 (default) lower minAdyNodes after a weak iteration; 1 after every iteration"  << std::endl;
+  std::cout << "--" << _decreaseRule << ": When minAdyNodes is lowered: weak (default, after an iteration with few bicliques) or always (after every iteration)"  << std::endl;
   std::cout << "--" << _decreaseFactor << ": Factor applied to minAdyNodes when it is lowered (default 0.8)"  << std::endl;
-  std::cout << "--" << _stopGain << ": Stop after an iteration that removed less than this % of the edges (default 0: off)"  << std::endl;
-  std::cout << "--" << _extractDuplicates << ": Set to 1 to extract groups of identical adjacency lists before the first iteration"  << std::endl;
-  std::cout << "--" << _minS << ": Only write bicliques with at least this many nodes in S (default 0)"  << std::endl;
-  std::cout << "--" << _minC << ": Only write bicliques with at least this many nodes in C (default 0)"  << std::endl;
+  std::cout << "--" << _floorPercentile << ": Degree percentile below which minAdyNodes never goes; reaching it ends the extraction (default 10)"  << std::endl;
   std::cout << "--" << _profile << ": balanced (default), communities (large bicliques, fast) or compression (smallest output)"  << std::endl;
 
 
