@@ -42,6 +42,12 @@ Flags:
 * `--optimize`: set 1 to run with optimized params, off by default
 * `--seed`: seed for the MinHash functions (`N >= 0`); with the same seed and input the output files are identical. Default `-1` seeds from the clock, as before
 * `--threads`: number of threads, default `1`; the output does not depend on it
+* `--profile`: `balanced` (default), `communities` or `compression`; see *Profiles*. A profile only sets the options below that are not given on the command line
+* `--extractDuplicates`: set 1 to extract, before the first iteration, every group of nodes with the same adjacency list as one biclique (off by default)
+* `--minS`, `--minC`: only write bicliques with at least this many nodes in S / in C (default 0)
+* `--adaptiveMode`: `0` (default) lowers `minAdyNodes` after an iteration that found fewer bicliques than 0.8 x the average; `1` lowers it after every iteration
+* `--decreaseFactor`: factor applied to `minAdyNodes` when it is lowered (default 0.8)
+* `--stopGain`: stop after an iteration (not the first) that removed less than this % of the original edges (default 0: off)
 
 
 Execution example 
@@ -90,6 +96,38 @@ cluster of each iteration, the serial collection of clusters and the serial writ
 
 The new timers `par_collect`, `par_tries` and `par_write` report those three phases when
 `N > 1`.
+
+## Profiles
+
+The adaptive parameters can be tuned for two different uses: finding the large bicliques
+quickly (communities), or getting the smallest output at the cost of time (compression).
+
+| Profile | Options | Use |
+|---|---|---|
+| `balanced` (default) | none: the adaptive parameters of `main` | general use |
+| `communities` | `--maxIterations 1 --minS 10 --minC 10 --extractDuplicates 1` | large bicliques, fast; size does not matter |
+| `compression` | `--adaptiveMode 1 --maxIterations 20 --stopGain 0.5 --extractDuplicates 1` | smallest output, slower |
+
+* `--extractDuplicates` finds the nodes with identical adjacency lists with one hash per list, a
+  sort by (degree, hash) and an equality check, and writes each group as a biclique
+  (S = the nodes, C = the list) when it saves space (S*C > S+C+2).
+* With `--adaptiveMode 0`, each `minAdyNodes` value is used for two iterations, and the second
+  one removes few edges. Mode `1` lowers it every iteration and reaches lower degrees.
+
+Measured on `cnr-2000-hc` (AMD EPYC 9754, 8 threads, seeds 42, 7 and 123). Each profile gives
+the same output files on `main-opt` and `parallel-extract`. Size is (`_compressed.bin` +
+`_bicliques.bin`) x 8 / original edges; *A^2* is the squaring of the output with the
+`portable-opts-main` multiplication of `BicliqueMultiplication`.
+
+| Profile | Extraction loop | Bits per edge | Bicliques | Bicliques with S*C >= 1000 | A^2 |
+|---|---|---|---|---|---|
+| `main` (+ `--seed`, 1 thread) | 1.39-1.56 s | 17.79-17.81 | 14.5-14.9 k | 299-317 | 0.29-0.34 s |
+| `balanced` | 0.41-0.42 s | 17.79-17.81 (same files as `main`) | 14.5-14.9 k | 299-317 | 0.30-0.33 s |
+| `communities` | 0.13-0.14 s | 24.3-24.7 | 774-824 | 224-235 | 0.54-0.58 s |
+| `compression` | 1.28-1.42 s | 15.96-16.00 | 52.5-52.7 k | 309-314 | 0.53-0.60 s |
+
+More compression did not make A^2 faster: it depends on the number and size of the bicliques,
+and `compression` adds many small ones.
 
 ## References
 

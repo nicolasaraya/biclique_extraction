@@ -367,6 +367,9 @@ namespace Boolean
       if (S_size * C_size < AttrMgr::get().bicliqueSize()) {
         continue; 
       }
+      if (S_size < AttrMgr::get().minS() or C_size < AttrMgr::get().minC()) {
+        continue;
+      }
 
       std::sort(S.begin(), S.end(), std::bind(&GraphStd::sortS, this, std::placeholders::_1, std::placeholders::_2));
       std::sort(C.begin(), C.end(), std::bind(&Graph::sortC, this, std::placeholders::_1, std::placeholders::_2));
