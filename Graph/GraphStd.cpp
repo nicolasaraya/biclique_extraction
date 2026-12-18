@@ -59,7 +59,7 @@ void GraphStd::compress()
     showStats();
     std::cout << "Estimating _minAdyNodes with percentile: " << AttrMgr::get().lowerBound() << std::endl;
     auto minAdyNodes = computePercentile(AttrMgr::get().lowerBound());
-    _minMinAdyNodes = computePercentile(10); 
+    _minMinAdyNodes = computePercentile(AttrMgr::get().floorPercentile()); 
     AttrMgr::get().set_minAdyNodes(minAdyNodes);
     
     //auto mid = _minAdyNodes + std::abs(_avgDegree - _minAdyNodes);
@@ -75,16 +75,6 @@ void GraphStd::compress()
     std::cout << "Estimated _minAdyNodes: " << minAdyNodes << std::endl;
     //std::cout << "Estimated _bicliqueSize: " << _bicliqueSize << std::endl;
     AttrMgr::get().show();
-  }
-
-  if (AttrMgr::get().extractDuplicates()) {
-    TIMERSTART(extract_duplicates);
-    _n_bicliques_iter = 0;
-    extractDuplicates();
-    _totalBiclique += _n_bicliques_iter;
-    _numEdges = all_edges_size();
-    TIMERSTOP(extract_duplicates);
-    std::cout << "Duplicate-list bicliques: " << _n_bicliques_iter << ", edges left: " << _numEdges << std::endl;
   }
 
   TIMERSTART(extraction_biclique);
@@ -184,12 +174,7 @@ void GraphStd::compress()
       break;
     }
 
-    if (AttrMgr::get().stopGain() > 0 and currIteration > 1 and currentCompression < AttrMgr::get().stopGain()) {
-      std::cout << "Ending iterations: compression gain " << currentCompression << "% < stopGain " << AttrMgr::get().stopGain() << "%" << std::endl;
-      break;
-    }
-
-    const bool lowerNow = AttrMgr::get().adaptiveMode() == 1
+    const bool lowerNow = AttrMgr::get().decreaseRule() == "always"
         ? true
         : (_n_bicliques_iter < avgBicliques * 0.8 and currIteration > 1);
     if (_optimize and lowerNow) {
@@ -361,55 +346,6 @@ void GraphStd::collectClusters(Signatures* group, uint16_t column, std::vector<C
     jobs.emplace_back();
     jobs.back().nodes = std::move(discarted);
   }
-}
-
-void GraphStd::extractDuplicates()
-{
-  // 64-bit hash of each sorted list, sort by (degree, hash, index), then confirm equality
-  // inside each run. Every group of >= 2 identical lists with S*C > S+C+2 is written as one
-  // biclique (S = the nodes, C = the list); writeBicliques removes those edges from the nodes.
-  struct Key { uint64_t hash; uint32_t degree; uint32_t index; };
-  std::vector<Key> keys;
-  keys.reserve(_matrix.size());
-  for (size_t i = 0; i < _matrix.size(); ++i) {
-    const NodePtr& node = _matrix[i];
-    const size_t d = node->edgesSize();
-    if (d < 2) continue;
-    uint64_t h = 1469598103934665603ULL;
-    for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); ++j) {
-      uint64_t x = static_cast<uint64_t>(*j) + 0x9E3779B97F4A7C15ULL;
-      x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
-      x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
-      h = (h ^ (x ^ (x >> 31))) * 1099511628211ULL;
-    }
-    keys.push_back({h, static_cast<uint32_t>(d), static_cast<uint32_t>(i)});
-  }
-  std::sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
-    return a.degree != b.degree ? a.degree < b.degree : (a.hash != b.hash ? a.hash < b.hash : a.index < b.index);
-  });
-  std::vector<BicliquePtr> bicliques;
-  for (size_t b = 0; b < keys.size();) {
-    size_t e = b + 1;
-    while (e < keys.size() and keys[e].degree == keys[b].degree and keys[e].hash == keys[b].hash) ++e;
-    if (e - b >= 2) {
-      const NodePtr& first = _matrix[keys[b].index];
-      auto biclique = std::make_unique<Biclique>();
-      biclique->S.push_back(first);
-      for (size_t k = b + 1; k < e; ++k) {
-        const NodePtr& other = _matrix[keys[k].index];
-        if (std::equal(first->adjacentsBegin(), first->adjacentsEnd(), other->adjacentsBegin())) {
-          biclique->S.push_back(other);  // a hash collision with another list is left out
-        }
-      }
-      const uint64_t S = biclique->S.size(), C = keys[b].degree;
-      if (S >= 2 and S * C > S + C + 2) {
-        biclique->C.assign(first->adjacentsBegin(), first->adjacentsEnd());
-        bicliques.push_back(std::move(biclique));
-      }
-    }
-    b = e;
-  }
-  writeBicliques(bicliques);
 }
 
 void GraphStd::computeClustersParallel(Signatures* group)

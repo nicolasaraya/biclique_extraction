@@ -64,8 +64,6 @@ class GraphStd
     };
     void collectClusters(Signatures* group, uint16_t column, std::vector<ClusterJob>& jobs);
     void computeClustersParallel(Signatures* group);
-    // --extractDuplicates: groups of nodes with identical adjacency lists become bicliques.
-    void extractDuplicates();
     void extractBicliques(Signatures* cluster);
     void extractBicliques(std::vector<NodePtr>* cluster);
     void getBicliques(Cluster& cluster);
