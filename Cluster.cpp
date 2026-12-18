@@ -80,9 +80,13 @@ void Cluster::computeFrecuency()
       }
     }
   } else {
+    // Same counts as updateFrecuency, with a single hash lookup per edge.
+    size_t edges = 0;
+    for (auto& node : *nodes) edges += node->edgesSize();
+    mapFrecuency.reserve(edges);
     for (auto& node : *nodes) {
-      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); ++j) {   
-        updateFrecuency(*j);
+      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); ++j) {
+        ++mapFrecuency[*j];
       }
     }
   }   
@@ -99,10 +103,13 @@ void Cluster::computeFrecuencyFromSignatures()
       }
     }
   } else {
+    size_t edges = 0;
+    for (auto& signNode : *signatures) edges += signNode->ptrNode->edgesSize();
+    mapFrecuency.reserve(edges);
     for (auto& signNode : *signatures) {
       auto& node = signNode->ptrNode;
-      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); j++) {   
-        updateFrecuency(*j);
+      for (auto j = node->adjacentsBegin(); j != node->adjacentsEnd(); j++) {
+        ++mapFrecuency[*j];
       }
     }
   }   
@@ -118,8 +125,7 @@ void Cluster::computeHistogramFromSignatures()
       node->sortByFrecuency(&mapFrecuencyWeighted);
       node->moveToCache(&mapFrecuencyWeighted, minFreq);
     } else {
-      node->sortByFrecuency(&mapFrecuency);
-      node->moveToCache(&mapFrecuency, minFreq);
+      node->sortByFrecuencyAndCache(&mapFrecuency, minFreq);
     }
   }
 
@@ -136,8 +142,7 @@ void Cluster::computeHistogram()
       node->sortByFrecuency(&mapFrecuencyWeighted);
       node->moveToCache(&mapFrecuencyWeighted, minFreq);
     } else {
-      node->sortByFrecuency(&mapFrecuency);
-      node->moveToCache(&mapFrecuency, minFreq);
+      node->sortByFrecuencyAndCache(&mapFrecuency, minFreq);
     }
   }
 

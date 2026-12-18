@@ -47,6 +47,27 @@ Execution example
 bash run.sh
 ```
 
+## Branch `main-opt`
+
+Single-thread speedups of `main` that keep the output identical (same `_compressed.bin` and
+`_bicliques.bin`). No new options.
+
+* **Sort by frequency with one lookup per neighbour** (`Node::sortByFrecuencyAndCache`). Before
+  building a cluster trie, every node sorts its neighbours by frequency and moves the rare ones to
+  the cache. The comparator looked up both frequencies in an `unordered_map` on every comparison.
+  Now each frequency is looked up once, `(frequency, id)` pairs are sorted and the cache step reads
+  the same pairs. The comparator is a total order (frequency descending, then id ascending), so
+  the sorted vector is the same.
+* **Frequency count with one lookup per edge** (`++map[id]` instead of `find` + `operator[]`), with
+  `reserve` for the number of edges of the cluster.
+* **Trie indices**: `find_in_Forest` uses a vertex -> root map instead of a linear scan, and a node
+  with 16 or more children keeps a vertex -> child map. A root or a child is only created when none
+  exists for that vertex, so the index finds the same node as the scan.
+
+Checked on `cnr-2000-hc` with the `--seed` option of branch `fixed-seed` added to both builds
+(Intel Xeon Gold 5118, 1 thread): the output files have the same md5 as `main` + `--seed` for
+seeds 42 and 7, and the extraction loop takes 1.63-1.83 s instead of 3.07-3.38 s (about 1.8x).
+
 ## References
 
 Hernández, C., & Navarro, G. (2014). Compressed representations for web and social graphs. Knowledge and information systems, 40(2), 279-313.

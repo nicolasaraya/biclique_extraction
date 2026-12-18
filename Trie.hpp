@@ -16,6 +16,9 @@ struct TrieNode
   uInt weight = -1;
   std::vector<NodePtr> indices;
   std::vector<TrieNode*> childrens;
+  // Unweighted: vertex -> child, built once a node has many children. A child is only created
+  // when no child with that vertex exists, so the index finds the same child as the scan.
+  std::unordered_map<uInt, TrieNode*>* childIndex = nullptr;
   uint32_t depth;
 };
 
@@ -44,6 +47,9 @@ class Trie
     std::vector<TrieNode*> forest;
     std::vector<TrieNode*> candidates; 
     std::unordered_map<uInt, uInt> history; 
+    // Root of each vertex. insertNewTree only creates a tree when find_in_Forest finds none,
+    // so there is at most one root per vertex and the index returns the same root.
+    std::unordered_map<uInt, TrieNode*> forestIndex;
     std::vector<BicliquePtr> potential_bicliques;
 };
 

@@ -2,6 +2,10 @@
 #include <GraphStd.hpp>
 
 // PUBLIC METHODS
+namespace {
+  constexpr size_t kChildIndexMin = 16;
+}
+
 Trie::Trie() {}
 
 Trie::~Trie()
@@ -87,6 +91,10 @@ TrieNode* Trie::find(uInt &vertex, TrieNode* ptr)
   if (ptr->vertex == vertex) {
     return ptr;
   }
+  if (ptr->childIndex) {
+    auto it = ptr->childIndex->find(vertex);
+    return it == ptr->childIndex->end() ? nullptr : it->second;
+  }
   for (size_t i = 0; i < ptr->childrens.size(); i++) {
     if (ptr->childrens.at(i)->vertex == vertex) {
       return ptr->childrens.at(i);
@@ -116,6 +124,7 @@ void Trie::clear(TrieNode* node)
       clear(node->childrens.at(i));
     }
   }
+  delete node->childIndex;
   delete node;
 }
 
@@ -167,12 +176,8 @@ void Trie::printTree(TrieNode* node)
 
 TrieNode* Trie::find_in_Forest(uInt id)
 {
-  for(int i = 0; i < forest.size(); i++){
-    if(forest[i]->vertex == id){
-      return forest[i];
-    }
-  }
-  return nullptr;
+  auto it = forestIndex.find(id);
+  return it == forestIndex.end() ? nullptr : it->second;
 }
 
 void Trie::insertInTree(TrieNode* root, NodePtr node)
@@ -230,6 +235,15 @@ void Trie::insertInTree(TrieNode* root, NodePtr node)
         t_node->parent = ptr;
         t_node->treeIndex = root->treeIndex;
         ptr->childrens.push_back(t_node);
+        if (ptr->childIndex) {
+          ptr->childIndex->emplace(t_node->vertex, t_node);
+        } else if (ptr->childrens.size() >= kChildIndexMin) {
+          ptr->childIndex = new std::unordered_map<uInt, TrieNode*>();
+          ptr->childIndex->reserve(ptr->childrens.size() * 2);
+          for (TrieNode* c : ptr->childrens) {
+            ptr->childIndex->emplace(c->vertex, c);  // first child of a vertex wins, as in the scan
+          }
+        }
       }
       
       //check SxC;
@@ -267,5 +281,6 @@ void Trie::insertNewTree(NodePtr node)
     root->weight = node->getFrontWeighted()->second;
   }
   root->treeIndex = forest.size()-1;
+  forestIndex.emplace(root->vertex, root);
   insertInTree(root, node);
 }
